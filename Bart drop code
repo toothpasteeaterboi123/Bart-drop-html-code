@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bart Drop Game</title>
+<style>
+body {
+  margin: 0;
+  background: #111;
+  color: white;
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+}
+#hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  font-size: 14px;
+}
+.tab {
+  position: absolute;
+  top: 50%;
+  padding: 10px;
+  font-weight: bold;
+  cursor: pointer;
+  background: #f4d03f;
+  color: black;
+  transform: translateY(-50%);
+}
+#upgradeTab { right: 0; }
+#rarityTab { left: 0; }
+
+.panel {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #222;
+  border: 2px solid #f4d03f;
+  padding: 10px;
+  display: none;
+  width: 330px;
+}
+#upgradePanel { right: 80px; }
+#rarityPanel { left: 80px; }
+
+button {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+canvas { display: block; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+Score: <span id="score">0</span><br>
+Multiplier: <span id="mult">1×</span><br>
+Combo: <span id="combo">1×</span>
+</div>
+
+<div id="rarityTab" class="tab">BART RARITIES</div>
+<div id="rarityPanel" class="panel"></div>
+
+<div id="upgradeTab" class="tab">UPGRADES</div>
+<div id="upgradePanel" class="panel">
+  <button id="upBart">+1 Bart dropped (500)</button>
+  <button id="upMult">+1 Multiplier (250)</button>
+  <button id="upFall">Faster falling barts (2000)</button>
+  <button id="upRespawn">Respawn barts faster (1000)</button>
+  <button id="upRarity">More rarer barts commonly appearing (10000)</button>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+
+const bartImg = new Image();
+bartImg.src = "https://upload.wikimedia.org/wikipedia/en/a/aa/Bart_Simpson_200px.png";
+
+// HUD
+const scoreEl = document.getElementById("score");
+const comboEl = document.getElementById("combo");
+const multEl  = document.getElementById("mult");
+
+// GAME STATE
+let scoreValue = 0;
+let comboValue = 1;
+let multiplierValue = 1;
+let lastHit = 0;
+
+let bartsPerDrop = 1;
+let fallSpeedMult = 1;
+
+// 🔥 SPAWN SETTINGS (UPDATED)
+let respawnCooldown = 5000; // 5 seconds start
+const MIN_RESPAWN = 500;    // 0.5 second cap
+const RESPAWN_STEP = 500;  // each upgrade reduces by 0.5s
+
+let rarityBoost = false;
+
+// PLAYER
+const player = { x: canvas.width/2, y: 20, dir: 1, speed: 3 };
+
+// ARRAYS
+const fallingBarts = [];
+const targets = [];
+
+// SPAWN LOOP
+let spawnIntervalId = null;
+
+function startSpawnLoop() {
+  if (spawnIntervalId) clearInterval(spawnIntervalId);
+  spawnIntervalId = setInterval(spawnTarget, respawnCooldown);
+}
+
+// UI TOGGLES
+upgradeTab.onclick = () =>
+  upgradePanel.style.display =
+    upgradePanel.style.display === "block" ? "none" : "block";
+
+rarityTab.onclick = () =>
+  rarityPanel.style.display =
+    rarityPanel.style.display === "block" ? "none" : "block";
+
+// RARITIES
+const rarities = [
+  ["Normal Bart", 1],
+  ["Iron Bart", 5],
+  ["Steel Bart", 25],
+  ["Golden Bart", 50],
+  ["Diamond Bart", 75],
+  ["Obsidian Bart", 100],
+  ["Emerald Bart", 175],
+  ["Mega Bart", 250],
+  ["Sun Bart", 500],
+  ["Black Hole Bart", 1000]
+];
+
+function updateRarityUI() {
+  rarityPanel.innerHTML = "<b>Bart Rarities</b><br><br>";
+  rarities.forEach(([n,c])=>{
+    rarityPanel.innerHTML += rarityBoost && n!=="Normal Bart"
+      ? `${n} - 1 in ${c} → 1 in ${Math.max(1,Math.floor(c/2))}<br>`
+      : `${n} - 1 in ${c}<br>`;
+  });
+}
+updateRarityUI();
+
+// UPGRADES
+upBart.onclick = () => {
+  if (scoreValue>=500 && bartsPerDrop<5) scoreValue-=500, bartsPerDrop++;
+};
+upMult.onclick = () => {
+  if (scoreValue>=250 && multiplierValue<10000) scoreValue-=250, multiplierValue++;
+};
+upFall.onclick = () => {
+  if (scoreValue>=2000 && fallSpeedMult<10) scoreValue-=2000, fallSpeedMult++;
+};
+upRespawn.onclick = () => {
+  if (scoreValue>=1000 && respawnCooldown>MIN_RESPAWN) {
+    scoreValue -= 1000;
+    respawnCooldown = Math.max(
+      MIN_RESPAWN,
+      respawnCooldown - RESPAWN_STEP
+    );
+    startSpawnLoop(); // apply speed instantly
+  }
+};
+upRarity.onclick = () => {
+  if (scoreValue>=10000 && !rarityBoost) {
+    scoreValue-=10000;
+    rarityBoost=true;
+    upRarity.disabled=true;
+    updateRarityUI();
+  }
+};
+
+// SPAWN TARGET
+function spawnTarget(typeOverride=null,xOverride=null){
+  let type=typeOverride||"normal";
+  let mod=rarityBoost?0.5:1;
+  if(!typeOverride){
+    let r=Math.random();
+    if(r<1/(1000*mod)) type="blackhole";
+    else if(r<1/(500*mod)) type="sun";
+    else if(r<1/(250*mod)) type="mega";
+    else if(r<1/(175*mod)) type="emerald";
+    else if(r<1/(100*mod)) type="obsidian";
+    else if(r<1/(75*mod)) type="diamond";
+    else if(r<1/(50*mod)) type="gold";
+    else if(r<1/(25*mod)) type="steel";
+    else if(r<1/(5*mod)) type="iron";
+  }
+  targets.push({
+    x:xOverride??Math.random()*(canvas.width-80)+40,
+    y:canvas.height-90,
+    vx:(Math.random()*1.5+0.5)*(Math.random()<0.5?-1:1),
+    type
+  });
+}
+
+// INIT
+for(let i=0;i<10;i++) spawnTarget();
+startSpawnLoop();
+
+// INPUT
+canvas.addEventListener("click",()=>{
+  for(let i=0;i<bartsPerDrop;i++){
+    fallingBarts.push({
+      x:player.x+(i-bartsPerDrop/2)*30,
+      y:player.y+50,
+      vy:5*fallSpeedMult
+    });
+  }
+});
+
+// LOOP
+function loop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if(Date.now()-lastHit>1500) comboValue=1;
+
+  player.x+=player.dir*player.speed;
+  if(player.x<40||player.x>canvas.width-40) player.dir*=-1;
+  ctx.drawImage(bartImg,player.x-25,player.y,50,70);
+
+  for(let i=fallingBarts.length-1;i>=0;i--){
+    let f=fallingBarts[i];
+    f.y+=f.vy;
+    ctx.drawImage(bartImg,f.x-20,f.y,40,55);
+
+    for(let j=targets.length-1;j>=0;j--){
+      let t=targets[j];
+      if(Math.abs(f.x-t.x)<35&&Math.abs(f.y-t.y)<40){
+        fallingBarts.splice(i,1);
+        targets.splice(j,1);
+
+        if(t.type!=="mega"){
+          comboValue++;
+          lastHit=Date.now();
+          scoreValue+=50*comboValue*multiplierValue;
+        }else{
+          for(let k=0;k<50;k++)
+            spawnTarget("diamond",t.x+Math.random()*200-100);
+        }
+        break;
+      }
+    }
+    if(f.y>canvas.height) fallingBarts.splice(i,1);
+  }
+
+  targets.forEach(t=>{
+    t.x+=t.vx;
+    if(t.x<20||t.x>canvas.width-20) t.vx*=-1;
+    ctx.save();
+    ctx.shadowBlur=t.type==="mega"?40:20;
+    ctx.shadowColor={
+      diamond:"cyan",emerald:"#00ff88",obsidian:"#5e2b97",
+      gold:"gold",sun:"orange",blackhole:"#3b1c5a",mega:"red"
+    }[t.type]||"transparent";
+    let size=t.type==="mega"?110:50;
+    ctx.drawImage(bartImg,t.x-size/2,t.y,size,size*1.3);
+    ctx.restore();
+  });
+
+  scoreEl.textContent=scoreValue;
+  comboEl.textContent=comboValue+"×";
+  multEl.textContent=multiplierValue+"×";
+
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
